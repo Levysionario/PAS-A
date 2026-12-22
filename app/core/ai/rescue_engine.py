@@ -58,8 +58,8 @@ class AIRescueEngine:
                         disciplina = disc_nome
                         break
 
-        padrao_q_num = re.compile(r"^(?:Quest[ãa]o\s*)?0?(\d{1,2})[\.\)\-–:]\s*(.+)$", re.IGNORECASE)
-        padrao_alt = re.compile(r"^\(?([a-eA-E])[\)\.\-:]\s*(.+)$")
+        padrao_q_num = re.compile(r"^(?:Quest[ãa]o\s*|Q\s*)?0?(\d{1,2})\s*[\.\)\-–:]\s*(.+)$", re.IGNORECASE)
+        padrao_alt = re.compile(r"^\(?([a-eA-E])\s*[\)\.\-:]\s*(.+)$")
 
         questoes: list[QuestaoSchema] = []
         buffer_enunciado: list[str] = []

@@ -170,3 +170,44 @@ def test_imagem_ausente_gera_aviso_no_documento(tmp_path):
     gerar_documento_oficial(prova, saida)
     texto = "\n".join(p.text for p in Document(saida).paragraphs)
     assert "Imagem não encontrada" in texto
+
+
+def test_formato_questao_n_hifen_na_contingencia_local(monkeypatch, tmp_path):
+    """'Questão 1 - ...' é formato comum de professor e não pode fundir questões."""
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    texto = "\n".join([
+        "Avaliação Bimestral de Ciências — 3º Bimestre",
+        "Disciplina: Ciências",
+        "Professor(a): Marina Duarte",
+        "Turma: 7º ano B",
+        "Instruções:",
+        "Leia cada questão com atenção.",
+        "Questão 1 - Qual é a fonte de energia da Terra?",
+        "a) A Lua", "b) O Sol", "c) O vento", "d) As marés", "e) O calor interno",
+        "Questão 2 - Explique a importância da água.",
+        "a) Cite duas funções da água?",
+        "b) O que acontece se faltar água?",
+        "Questão 3 - Qual material conduz eletricidade?",
+        "a) Borracha", "b) Madeira", "c) Cobre", "d) Plástico",
+    ])
+    prova = AIRescueEngine().estruturar_prova_com_ia(texto)
+    assert [q.numero for q in prova.questoes] == [1, 2, 3]
+    assert [len(q.alternativas) for q in prova.questoes] == [5, 0, 4]
+    assert "Leia cada questão" in prova.instrucoes
+
+
+def test_formatos_q1_e_alternativas_com_hifen(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    texto = "\n".join([
+        "Avaliação de Ciências",
+        "Instruções:",
+        "Leia com atenção.",
+        "Q1. Qual é a fonte de energia da Terra?",
+        "a - A Lua", "b - O Sol", "c - O vento", "d - As marés",
+        "Q2. Explique a importância da água.",
+        "a - Cite duas funções da água?",
+        "b - O que acontece se faltar água?",
+    ])
+    prova = AIRescueEngine().estruturar_prova_com_ia(texto)
+    assert [q.numero for q in prova.questoes] == [1, 2]
+    assert [len(q.alternativas) for q in prova.questoes] == [4, 0]
