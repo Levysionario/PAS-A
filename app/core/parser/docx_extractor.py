@@ -112,6 +112,9 @@ class DocxParser:
         questoes: List[QuestaoSchema] = []
         questao_atual: Optional[QuestaoSchema] = None
         contador_questao = 0
+        cabecalho: List[str] = []
+        instrucoes: List[str] = []
+        dentro_instrucoes = False
 
         elementos = self._obter_linhas_do_documento()
 
@@ -123,7 +126,22 @@ class DocxParser:
 
             for texto in sub_linhas:
                 match_alt = self.REGEX_ALTERNATIVA.match(texto) if texto else None
+                if match_alt and texto.rstrip().endswith("?"):
+                    match_alt = None  # subitem discursivo, não alternativa
                 match_q = self.REGEX_NUMERO_QUESTAO.match(texto) if texto else None
+                if match_q:
+                    explicita = bool(re.match(r"^\s*(questã[o|a]|q|item)\b", texto, re.I))
+                    if not explicita and int(match_q.group(1)) != contador_questao + 1:
+                        match_q = None
+                # Antes da primeira questão, tudo é cabeçalho/instruções.
+                if questao_atual is None and not match_q:
+                    if re.match(r"^instru[çc][õo]es?\s*:?$", texto, re.I):
+                        dentro_instrucoes = True
+                    elif dentro_instrucoes and texto:
+                        instrucoes.append(texto)
+                    elif texto:
+                        cabecalho.append(texto)
+                    continue
 
                 # 1. Processamento de Alternativas
                 if match_alt:
@@ -150,11 +168,7 @@ class DocxParser:
                     continue
 
                 # 2. Processamento de Título/Início de Questão
-                eh_nova_questao = False
-                if match_q:
-                    eh_nova_questao = True
-                elif not questao_atual:
-                    eh_nova_questao = True
+                eh_nova_questao = bool(match_q)
 
                 if eh_nova_questao:
                     # Se a questão atual não tem alternativas e vem mais texto, concatena ao enunciado
@@ -203,7 +217,15 @@ class DocxParser:
                             # Texto secundário após alternativas é anexado limpo ao final do enunciado
                             questao_atual.enunciado += f"\n{texto}"
 
+        from app.core.parser.media_handler import metadados_do_texto
+        meta = metadados_do_texto("\n".join(cabecalho))
         return ProvaSchema(
             titulo="Avaliação do Colégio Santo Antônio",
+            disciplina=meta["disciplina"],
+            professor=meta["professor"],
+            turma=meta["turma"],
+            bimestre=meta["bimestre"],
+            chamada=meta["chamada"],
+            instrucoes="\n".join(instrucoes),
             questoes=questoes
         )

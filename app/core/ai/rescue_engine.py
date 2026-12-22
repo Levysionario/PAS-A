@@ -5,6 +5,7 @@ import time
 from google import genai
 from google.genai import types
 from app.schemas.prova import ProvaSchema, QuestaoSchema, AlternativaSchema, TabelaQuestaoSchema
+from app.core.parser.media_handler import metadados_do_texto
 
 
 class AIRescueEngine:
@@ -31,37 +32,31 @@ class AIRescueEngine:
         """
         linhas_raw = [l.strip() for l in texto_bruto.splitlines() if l.strip()]
 
-        disciplina = "DISCIPLINA"
-        professor = "PROFESSOR"
-        turma = "1º Ano"
+        # Metadados ausentes ficam vazios para preencher no painel; nunca
+        # placeholders ("DISCIPLINA"/"PROFESSOR") nem padrões assumidos.
+        meta = metadados_do_texto(texto_bruto)
+        disciplina = meta["disciplina"]
+        professor = meta["professor"]
+        turma = meta["turma"]
         tipo_avaliacao = "mensal"
 
         for l in linhas_raw[:15]:
             l_upper = l.upper()
-            if "PROF." in l_upper:
-                m_prof = re.search(r"Prof\.\s*([A-ZÀ-Ú\s]+?)(?:\s+DATA:|\||$)", l, re.IGNORECASE)
-                if m_prof:
-                    professor = m_prof.group(1).strip()
-            if any(t in l_upper for t in ["1º ANO", "2º ANO", "3º ANO", "6º ANO", "7º ANO", "8º ANO", "9º ANO"]):
-                m_turma = re.search(r"([1-9]º\s*Ano(?:\s*[–-]\s*[A-ZÀ-Ú]+)?)", l, re.IGNORECASE)
-                if m_turma:
-                    turma = m_turma.group(1).strip()
             if "ACN" in l_upper:
                 tipo_avaliacao = "acn"
             elif "BIMESTRAL" in l_upper:
                 tipo_avaliacao = "bimestral"
 
-            for disc_nome in [
-                "BIOLOGIA 1", "BIOLOGIA 2", "BIOLOGIA", "FÍSICA 1", "FÍSICA 2", "FÍSICA",
-                "QUÍMICA 1", "QUÍMICA 2", "QUÍMICA", "MATEMÁTICA 1", "MATEMÁTICA 2", "MATEMÁTICA",
-                "HISTÓRIA", "GEOGRAFIA", "PORTUGUÊS", "LÍNGUA PORTUGUESA", "INGLÊS", "ESPANHOL",
-                "FILOSOFIA", "SOCIOLOGIA", "LITERATURA", "REDAÇÃO", "ARTES", "EDUCAÇÃO FÍSICA",
-            ]:
-                if disc_nome in l_upper and len(l) <= 45:
-                    limpa = re.sub(r"NOTA\s*:?", "", l, flags=re.IGNORECASE).replace("|", "").strip()
-                    if limpa:
-                        disciplina = limpa.upper()
-                    break
+            if not disciplina:
+                for disc_nome in [
+                    "BIOLOGIA 1", "BIOLOGIA 2", "BIOLOGIA", "FÍSICA 1", "FÍSICA 2", "FÍSICA",
+                    "QUÍMICA 1", "QUÍMICA 2", "QUÍMICA", "MATEMÁTICA 1", "MATEMÁTICA 2", "MATEMÁTICA",
+                    "HISTÓRIA", "GEOGRAFIA", "PORTUGUÊS", "LÍNGUA PORTUGUESA", "INGLÊS", "ESPANHOL",
+                    "FILOSOFIA", "SOCIOLOGIA", "LITERATURA", "REDAÇÃO", "ARTES", "EDUCAÇÃO FÍSICA",
+                ]:
+                    if disc_nome in l_upper and len(l) <= 45:
+                        disciplina = disc_nome
+                        break
 
         padrao_q_num = re.compile(r"^(?:Quest[ãa]o\s*)?0?(\d{1,2})[\.\)\-–:]\s*(.+)$", re.IGNORECASE)
         padrao_alt = re.compile(r"^\(?([a-eA-E])[\)\.\-:]\s*(.+)$")
@@ -73,6 +68,15 @@ class AIRescueEngine:
         dentro_tabela = False
         linhas_tabela_temp: list[list[str]] = []
         numero_atual = 1
+        # Se o documento tem questões numeradas, tudo antes da primeira é
+        # cabeçalho/instruções — nunca uma "Questão 1" extra.
+        tem_questao_numerada = any(
+            padrao_q_num.match(l) and not re.match(r"^\d{1,2}\s+A\s+B\s+C", l, re.IGNORECASE)
+            for l in linhas_raw
+        )
+        viu_primeira_questao = False
+        instrucoes_linhas: list[str] = []
+        dentro_instrucoes = False
 
         def _fechar_questao():
             nonlocal numero_atual, buffer_enunciado, alternativas_atuais, tabela_atual
@@ -122,9 +126,24 @@ class AIRescueEngine:
                 continue
             if re.match(r"^(NOTA\s*:?\s*\|?\s*)+", l_upper) and len(linha) < 50:
                 continue
+            if linha.startswith("[IMAGEM"):
+                # Marcador de posição; a imagem é ancorada deterministicamente
+                # no pós-processamento do upload.
+                continue
 
             m_q = padrao_q_num.match(linha)
+            if tem_questao_numerada and not viu_primeira_questao and not (
+                m_q and not re.match(r"^\d{1,2}\s+A\s+B\s+C", linha, re.IGNORECASE)
+            ):
+                # Cabeçalho/instruções: separar das questões.
+                if re.match(r"^instru[çc][õo]es?\s*:?$", linha, re.IGNORECASE):
+                    dentro_instrucoes = True
+                elif dentro_instrucoes:
+                    instrucoes_linhas.append(linha)
+                continue
             if m_q and not re.match(r"^\d{1,2}\s+A\s+B\s+C", linha, re.IGNORECASE):
+                viu_primeira_questao = True
+                dentro_instrucoes = False
                 if buffer_enunciado or alternativas_atuais:
                     _fechar_questao()
                 numero_atual = int(m_q.group(1))
@@ -132,6 +151,11 @@ class AIRescueEngine:
                 continue
 
             m_alt = padrao_alt.match(linha)
+            # "a) Quantos alunos...?" é subitem discursivo, não alternativa
+            # de múltipla escolha — não pode entrar no gabarito.
+            if m_alt and linha.rstrip().endswith("?"):
+                buffer_enunciado.append(linha)
+                continue
             if m_alt:
                 letra = m_alt.group(1).lower()
                 if letra == "a" and len(alternativas_atuais) >= 2:
@@ -153,11 +177,22 @@ class AIRescueEngine:
 
         _fechar_questao()
 
+        avisos = []
+        for campo, valor in [
+            ("disciplina", disciplina), ("professor", professor), ("turma", turma),
+        ]:
+            if not valor:
+                avisos.append(f"{campo.capitalize()} não encontrado(a) no documento — preencher no painel.")
+
         return ProvaSchema(
             tipo_avaliacao=tipo_avaliacao,
             disciplina=disciplina,
             professor=professor,
             turma=turma,
+            bimestre=meta["bimestre"],
+            chamada=meta["chamada"],
+            instrucoes="\n".join(instrucoes_linhas).strip(),
+            avisos=avisos,
             questoes=questoes,
         )
 
@@ -193,6 +228,15 @@ class AIRescueEngine:
         5. IGNORAR LIXO DE CABEÇALHO ANTIGO:
            - Ignore linhas de cartão-resposta antigo ("Número de Registro", "Gabarito", "A B C D E"), "Aluno (a):", "NOTA:" e nomes de escola.
            - Extraia os metadados do topo se existirem: "disciplina", "professor", "turma", "bimestre", "chamada" e "tipo_avaliacao" ("mensal", "bimestral", "acn", "atividade", "diagnostica", "extra", "final", "guia", "ta", "td").
+           - Metadado que NÃO estiver no documento deve voltar como string vazia "". NUNCA invente nem use placeholders como "DISCIPLINA", "PROFESSOR", "1º Ano", "4º Bimestre" ou "1ª Chamada".
+
+        6. CABEÇALHO E INSTRUÇÕES NÃO SÃO QUESTÃO:
+           - Título da avaliação, campos de professor/turma/data/aluno e o bloco de instruções antes da primeira questão NÃO são uma questão. Não crie uma "Questão 1" com esse conteúdo nem duplique a numeração.
+           - Coloque o texto das instruções, se houver, no campo "instrucoes" (string vazia se não houver).
+
+        7. SUBITENS DISCURSIVOS NÃO SÃO ALTERNATIVAS:
+           - Itens "a) ...?", "b) ...?", "c) ...?" que são perguntas discursivas fazem parte do "enunciado" da questão, não de "alternativas".
+           - Marcadores "[IMAGEM: ...]" indicam a posição de uma imagem no documento; não os copie para o enunciado nem para as alternativas.
 
         Retorne EXATAMENTE um JSON válido neste formato:
         {{
@@ -203,6 +247,7 @@ class AIRescueEngine:
             "bimestre": "4º Bimestre",
             "chamada": "1ª Chamada",
             "is_adaptada": false,
+            "instrucoes": "",
             "questoes": [
                 {{
                     "numero": 1,
@@ -301,13 +346,18 @@ class AIRescueEngine:
                 self.ultimo_erro = "IA retornou lista de questões vazia."
                 return self._extracao_contingencia_local(texto_bruto_prova)
 
+            def _limpo(valor, placeholders=()):
+                texto = str(valor or "").strip()
+                return "" if texto.upper() in placeholders else texto
+
             return ProvaSchema(
                 tipo_avaliacao=str(dados.get("tipo_avaliacao", "mensal")).strip().lower(),
-                disciplina=str(dados.get("disciplina", "DISCIPLINA")).strip().upper(),
-                professor=str(dados.get("professor", "PROFESSOR")).strip(),
-                turma=str(dados.get("turma", "1º Ano")).strip(),
-                bimestre=str(dados.get("bimestre", "4º Bimestre")).strip(),
-                chamada=str(dados.get("chamada", "1ª Chamada")).strip(),
+                disciplina=_limpo(dados.get("disciplina"), {"DISCIPLINA"}).upper(),
+                professor=_limpo(dados.get("professor"), {"PROFESSOR", "PROFESSOR(A)"}),
+                turma=_limpo(dados.get("turma")),
+                bimestre=_limpo(dados.get("bimestre")),
+                chamada=_limpo(dados.get("chamada")),
+                instrucoes=str(dados.get("instrucoes", "") or "").strip(),
                 is_adaptada=bool(dados.get("is_adaptada", False)),
                 questoes=questoes_convertidas,
             )

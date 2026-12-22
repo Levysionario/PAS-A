@@ -7,18 +7,20 @@ from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from app.schemas.prova import ProvaSchema, TabelaQuestaoSchema
 
+# Os banners versionados ficam em storage/cabecalhos/*.jpg; o mapa antigo
+# apontava para assets/*.png inexistente e o banner nunca entrava no .docx.
 MAPA_BANNERS = {
-    "acn": "assets/cabecalhos/ACN.png",
-    "atividade": "assets/cabecalhos/atividade.png",
-    "bimestral": "assets/cabecalhos/bimestral.png",
-    "diagnostica": "assets/cabecalhos/diagnostica.png",
-    "extra": "assets/cabecalhos/extra.png",
-    "final": "assets/cabecalhos/final.png",
-    "recuperacao": "assets/cabecalhos/final.png",
-    "guia": "assets/cabecalhos/guia.png",
-    "mensal": "assets/cabecalhos/mensal.png",
-    "ta": "assets/cabecalhos/TA.png",
-    "td": "assets/cabecalhos/TD.png",
+    "acn": "storage/cabecalhos/acn.jpg",
+    "atividade": "storage/cabecalhos/atividade.jpg",
+    "bimestral": "storage/cabecalhos/bimestral.jpg",
+    "diagnostica": "storage/cabecalhos/diagnostica.jpg",
+    "extra": "storage/cabecalhos/extra.jpg",
+    "final": "storage/cabecalhos/final.jpg",
+    "recuperacao": "storage/cabecalhos/final.jpg",
+    "guia": "storage/cabecalhos/guia.jpg",
+    "mensal": "storage/cabecalhos/mensal.jpg",
+    "ta": "storage/cabecalhos/TA.jpg",
+    "td": "storage/cabecalhos/atividade.jpg",
 }
 
 TIPOS_OFICIAIS_COM_NOTA = {
@@ -107,8 +109,28 @@ def _configurar_borda_celula_nota(cell):
     tcPr.append(borders)
 
 
-def _inserir_cartao_resposta(doc: Document, total_questoes: int, exibir_idiomas: bool = False):
-    if total_questoes <= 0:
+def _itens_gabarito(prova: ProvaSchema):
+    """Itens do cartão-resposta derivados das questões reais.
+
+    Uma linha por questão de múltipla escolha, com o número real da questão
+    e só as alternativas que ela tem. Se o operador informar manualmente
+    uma quantidade diferente no painel, ela é respeitada como decisão
+    explícita (numeração sequencial e alternativas das objetivas).
+    """
+    objetivas = [q for q in prova.questoes if len(q.alternativas) >= 2]
+    itens = [
+        (q.numero, [alt.letra.strip().upper() for alt in q.alternativas])
+        for q in objetivas
+    ]
+    qtd_manual = prova.qtd_questoes_gabarito
+    if qtd_manual and qtd_manual > 0 and qtd_manual != len(itens):
+        letras = itens[0][1] if itens else ["A", "B", "C", "D"]
+        itens = [(idx + 1, letras) for idx in range(qtd_manual)]
+    return itens
+
+
+def _inserir_cartao_resposta(doc: Document, itens, exibir_idiomas: bool = False):
+    if not itens:
         return
 
     if exibir_idiomas:
@@ -120,14 +142,15 @@ def _inserir_cartao_resposta(doc: Document, total_questoes: int, exibir_idiomas:
         r_idioma = p_idioma.add_run("      Inglês  ○          Espanhol  ○")
         _aplicar_fonte_padrao(r_idioma, negrito=True, tamanho=11, cor_rgb=(0, 0, 0))
 
-    colunas = 1 if total_questoes <= 10 else (2 if total_questoes <= 20 else 3)
-    linhas_por_col = (total_questoes + colunas - 1) // colunas
+    total = len(itens)
+    colunas = 1 if total <= 10 else (2 if total <= 20 else 3)
+    linhas_por_col = (total + colunas - 1) // colunas
 
     table = doc.add_table(rows=linhas_por_col, cols=colunas)
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     _configurar_bordas_tabela(table, borda_externa=False, bordas_internas=False)
 
-    for idx in range(total_questoes):
+    for idx, (numero, letras) in enumerate(itens):
         col_idx = idx // linhas_por_col
         row_idx = idx % linhas_por_col
         cell = table.cell(row_idx, col_idx)
@@ -136,9 +159,8 @@ def _inserir_cartao_resposta(doc: Document, total_questoes: int, exibir_idiomas:
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p.paragraph_format.space_before = Pt(1)
         p.paragraph_format.space_after = Pt(1)
-
-        num_str = f"{idx + 1}- "
-        run = p.add_run(f"{num_str}A ○   B ○   C ○   D ○   E ○")
+        opcoes = "   ".join(f"{letra} ○" for letra in letras)
+        run = p.add_run(f"{numero}- {opcoes}")
         _aplicar_fonte_padrao(run, negrito=True, tamanho=11, cor_rgb=(0, 0, 0))
 
 
@@ -195,7 +217,7 @@ def gerar_documento_oficial(prova: ProvaSchema, output_path: str, tipo_cabecalho
         if prova.banner_customizado_path and os.path.exists(prova.banner_customizado_path):
             caminho_banner = prova.banner_customizado_path
         else:
-            caminho_banner = MAPA_BANNERS.get(tipo_chave, "assets/cabecalhos/mensal.png")
+            caminho_banner = MAPA_BANNERS.get(tipo_chave, "storage/cabecalhos/mensal.jpg")
 
         p_banner = doc.add_paragraph()
         _garantir_paragrafo_sem_marcador(p_banner)
@@ -218,7 +240,7 @@ def gerar_documento_oficial(prova: ProvaSchema, output_path: str, tipo_cabecalho
         p_disc.paragraph_format.space_before = Pt(3)
         p_disc.paragraph_format.space_after = Pt(4)
 
-        texto_disc = (prova.disciplina or "DISCIPLINA").strip().upper()
+        texto_disc = (prova.disciplina or "").strip().upper() or "____________________"
         if prova.is_adaptada:
             _aplicar_fundo_vermelho_paragrafo(p_disc, "FF3333")
             run_disc = p_disc.add_run(f"  {texto_disc} (ADAPTADA)  ")
@@ -250,7 +272,7 @@ def gerar_documento_oficial(prova: ProvaSchema, output_path: str, tipo_cabecalho
         p_meta.paragraph_format.space_before = Pt(0)
         p_meta.paragraph_format.space_after = Pt(2)
 
-        partes_meta = [(prova.turma or "1º Ano").strip()]
+        partes_meta = [(prova.turma or "").strip() or "Turma: __________"]
         if tipo_chave == "acn":
             partes_meta.append("ACN")
         elif tipo_chave in {"final", "recuperacao"}:
@@ -262,8 +284,8 @@ def gerar_documento_oficial(prova: ProvaSchema, output_path: str, tipo_cabecalho
         if incluir_caixa_nota and (prova.chamada or "").strip():
             partes_meta.append(prova.chamada.strip())
 
-        partes_meta.append(f"Prof. {(prova.professor or '').strip()}")
-        partes_meta.append(f"DATA: {(prova.data_prova or '____/____/2026').strip()}")
+        partes_meta.append(f"Prof. {(prova.professor or '').strip() or '____________________'}")
+        partes_meta.append(f"DATA: {(prova.data_prova or '____/____/____').strip()}")
 
         r_meta = p_meta.add_run("      ".join(partes_meta))
         _aplicar_fonte_padrao(r_meta, negrito=True, tamanho=12, cor_rgb=(0, 0, 0))
@@ -288,19 +310,28 @@ def gerar_documento_oficial(prova: ProvaSchema, output_path: str, tipo_cabecalho
         p_div_bottom.paragraph_format.space_after = Pt(4)
         _adicionar_borda_inferior_paragrafo(p_div_bottom)
 
-    # 2. Cartão-Resposta (Controlado manualmente pelo operador no painel)
+    # 2. Cartão-Resposta derivado das questões reais de múltipla escolha
     if prova.exibir_gabarito:
-        qtd_objetivas = sum(1 for q in prova.questoes if len(q.alternativas) > 0)
-        total_gabarito = (
-            prova.qtd_questoes_gabarito
-            if (prova.qtd_questoes_gabarito is not None and prova.qtd_questoes_gabarito > 0)
-            else qtd_objetivas
-        )
         _inserir_cartao_resposta(
             doc,
-            total_questoes=total_gabarito,
+            _itens_gabarito(prova),
             exibir_idiomas=prova.exibir_idiomas_gabarito,
         )
+
+    # 2b. Instruções do cabeçalho original, separadas das questões
+    if (prova.instrucoes or "").strip():
+        p_inst_titulo = doc.add_paragraph()
+        _garantir_paragrafo_sem_marcador(p_inst_titulo)
+        p_inst_titulo.paragraph_format.space_before = Pt(6)
+        p_inst_titulo.paragraph_format.space_after = Pt(0)
+        _aplicar_fonte_padrao(p_inst_titulo.add_run("Instruções"), negrito=True, tamanho=12, cor_rgb=(0, 0, 0))
+        for linha in [l.strip() for l in prova.instrucoes.split("\n") if l.strip()]:
+            p_inst = doc.add_paragraph()
+            _garantir_paragrafo_sem_marcador(p_inst)
+            p_inst.paragraph_format.space_before = Pt(0)
+            p_inst.paragraph_format.space_after = Pt(0)
+            p_inst.paragraph_format.line_spacing = 1.15
+            _aplicar_fonte_padrao(p_inst.add_run(linha), negrito=False, tamanho=12, cor_rgb=(0, 0, 0))
 
     # 3. Corpo das Questões (Intacto)
     for q in prova.questoes:
@@ -330,6 +361,24 @@ def gerar_documento_oficial(prova: ProvaSchema, output_path: str, tipo_cabecalho
 
         if q.tabela:
             _inserir_tabela_questao(doc, q.tabela)
+
+        for caminho_imagem in (q.imagens or []):
+            p_img = doc.add_paragraph()
+            _garantir_paragrafo_sem_marcador(p_img)
+            p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_img.paragraph_format.space_before = Pt(4)
+            p_img.paragraph_format.space_after = Pt(4)
+            if caminho_imagem and os.path.exists(caminho_imagem):
+                p_img.add_run().add_picture(caminho_imagem, width=Cm(14.0))
+            else:
+                # Nunca descartar em silêncio: o operador precisa ver a falta.
+                _aplicar_fonte_padrao(
+                    p_img.add_run(
+                        f"[Imagem não encontrada: {os.path.basename(caminho_imagem or '')} "
+                        "— conferir antes de imprimir]"
+                    ),
+                    negrito=True, tamanho=11, cor_rgb=(255, 0, 0),
+                )
 
         for alt in q.alternativas:
             letra_min = alt.letra.strip().lower().replace(")", "").replace(".", "")

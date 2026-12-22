@@ -28,7 +28,7 @@
             
             <div class="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 rounded-lg p-6 bg-slate-50 hover:bg-slate-100 transition cursor-pointer" onclick="document.getElementById('docxInput').click()">
                 <i class="fa-solid fa-file-word text-3xl text-blue-500 mb-2"></i>
-                <span id="fileNameDisplay" class="text-sm font-medium text-slate-700">Clique para selecionar o ficheiro .docx</span>
+                <span id="fileNameDisplay" class="text-sm font-medium text-slate-700">Clique para selecionar o arquivo .docx</span>
                 <input type="file" id="docxInput" accept=".docx" class="hidden" onchange="handleFileSelect(event)">
             </div>
 
@@ -39,7 +39,7 @@
 
         <div id="loading" class="hidden text-center py-12">
             <div class="inline-block animate-spin rounded-full h-10 w-10 border-4 border-blue-600 border-t-transparent"></div>
-            <p id="loadingText" class="text-slate-600 font-medium mt-3">A extrair questões e a processar estrutura...</p>
+            <p id="loadingText" class="text-slate-600 font-medium mt-3">Extraindo questões e processando a estrutura...</p>
         </div>
 
         <section id="previewSection" class="hidden flex flex-col gap-4">
@@ -47,7 +47,7 @@
             <!-- Barra Superior de Ações -->
             <div class="flex flex-wrap justify-between items-center gap-3 bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                 <button onclick="reiniciarInterface()" class="text-sm text-slate-600 hover:text-blue-900 font-medium flex items-center gap-2">
-                    <i class="fa-solid fa-arrow-left"></i> Carregar Outro Ficheiro
+                    <i class="fa-solid fa-arrow-left"></i> Carregar Outro Arquivo
                 </button>
 
                 <div class="flex flex-wrap items-center gap-3">
@@ -62,6 +62,8 @@
                     </button>
                 </div>
             </div>
+
+            <div id="avisosExtracao" class="hidden bg-amber-50 border border-amber-300 text-amber-900 text-xs rounded-xl p-4"></div>
 
             <!-- Painel de Controle Manual da Gráfica (Banner, Cabeçalho e Gabarito) -->
             <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
@@ -147,7 +149,7 @@
 
                     <div class="md:col-span-2">
                         <label class="block text-xs font-bold text-slate-600 mb-1">Data</label>
-                        <input type="text" id="inpData" value="____/____/2026" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:border-blue-600 outline-none">
+                        <input type="text" id="inpData" value="____/____/____" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:border-blue-600 outline-none">
                     </div>
                 </div>
 
@@ -225,7 +227,7 @@
             arquivoOriginal = null;
             bannerCustomizadoPath = null;
             document.getElementById('docxInput').value = '';
-            document.getElementById('fileNameDisplay').textContent = 'Clique para selecionar o ficheiro .docx';
+            document.getElementById('fileNameDisplay').textContent = 'Clique para selecionar o arquivo .docx';
             limparBannerCustomizado();
             document.getElementById('previewSection').classList.add('hidden');
             document.getElementById('uploadSection').classList.remove('hidden');
@@ -306,12 +308,12 @@
                 selTipo.value = 'mensal';
             }
 
-            document.getElementById('inpDisciplina').value = dados.disciplina || 'DISCIPLINA';
-            document.getElementById('inpTurma').value = dados.turma || '1º Ano';
-            document.getElementById('inpBimestre').value = dados.bimestre || '4º Bimestre';
-            document.getElementById('inpChamada').value = dados.chamada || '1ª Chamada';
+            document.getElementById('inpDisciplina').value = dados.disciplina || '';
+            document.getElementById('inpTurma').value = dados.turma || '';
+            document.getElementById('inpBimestre').value = dados.bimestre || '';
+            document.getElementById('inpChamada').value = dados.chamada || '';
             document.getElementById('inpProfessor').value = dados.professor || '';
-            document.getElementById('inpData').value = dados.data_prova || '____/____/2026';
+            document.getElementById('inpData').value = dados.data_prova || '____/____/____';
 
             document.getElementById('chkAdaptada').checked = Boolean(dados.is_adaptada);
             document.getElementById('chkExibirCabecalho').checked = true;
@@ -322,15 +324,35 @@
             document.getElementById('chkExibirGabarito').checked = temNota;
             alternarSecaoGabarito();
 
-            const qtdObj = (dados.questoes || []).filter(q => q.alternativas && q.alternativas.length > 0).length;
-            document.getElementById('inpQtdGabarito').value = qtdObj > 0 ? qtdObj : 10;
+            const qtdObj = (dados.questoes || []).filter(q => q.alternativas && q.alternativas.length >= 2).length;
+            document.getElementById('inpQtdGabarito').value = qtdObj;
             document.getElementById('chkIdiomasGabarito').checked = false;
+
+            // Campo vazio = não encontrado no documento: destacar para preencher,
+            // nunca preencher com placeholder que pareça dado real.
+            ['inpDisciplina', 'inpTurma', 'inpBimestre', 'inpChamada', 'inpProfessor'].forEach(id => {
+                const campo = document.getElementById(id);
+                const vazio = !campo.value.trim();
+                campo.classList.toggle('border-amber-500', vazio);
+                campo.classList.toggle('bg-amber-50', vazio);
+                if (vazio) campo.placeholder = 'Preencher — não encontrado no arquivo';
+            });
+            renderizarAvisos(dados.avisos || []);
+        }
+
+        function renderizarAvisos(avisos) {
+            const box = document.getElementById('avisosExtracao');
+            if (!box) return;
+            if (!avisos.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+            box.classList.remove('hidden');
+            box.innerHTML = '<strong>Avisos da extração — confira antes de gerar:</strong><ul class="list-disc pl-5 mt-1">'
+                + avisos.map(a => `<li>${a}</li>`).join('') + '</ul>';
         }
 
         async function enviarDocx() {
             const fileInput = document.getElementById('docxInput');
             if (!fileInput.files[0]) {
-                alert('Por favor, selecione um ficheiro .docx primeiro.');
+                alert('Por favor, selecione um arquivo .docx primeiro.');
                 return;
             }
 
@@ -339,7 +361,7 @@
             formData.append('file', arquivoOriginal);
 
             document.getElementById('uploadSection').classList.add('hidden');
-            document.getElementById('loadingText').textContent = 'A extrair questões e a processar estrutura...';
+            document.getElementById('loadingText').textContent = 'Extraindo questões e processando a estrutura...';
             document.getElementById('loading').classList.remove('hidden');
 
             try {
@@ -380,7 +402,7 @@
             try {
                 btn.disabled = true;
                 btn.classList.add('opacity-50', 'cursor-not-allowed');
-                btn.innerHTML = '<i class="fa-solid fa-spinner animate-spin"></i> A reestruturar com IA...';
+                btn.innerHTML = '<i class="fa-solid fa-spinner animate-spin"></i> Reestruturando com IA...';
 
                 const formData = new FormData();
                 formData.append('filename', arquivoOriginal.name);
@@ -398,7 +420,7 @@
                 provaData = await response.json();
                 preencherPainelControle(provaData);
                 renderizarQuestoesEditaveis();
-                alert('A IA reestruturou a prova com sucesso!');
+                alert(`Prova reestruturada: ${provaData.questoes.length} questões extraídas.` + ((provaData.avisos || []).length ? '\n\nAvisos:\n- ' + provaData.avisos.join('\n- ') : ''));
 
             } catch (error) {
                 alert('Erro na IA: ' + error.message);
@@ -431,6 +453,14 @@
 
             document.getElementById('totalQuestoes').textContent = `${provaData.questoes.length} Questões Extraídas`;
 
+            if (provaData.instrucoes) {
+                const instDiv = document.createElement('div');
+                instDiv.className = 'border border-blue-200 rounded-lg p-4 bg-blue-50';
+                instDiv.innerHTML = `<div class="font-bold text-sm text-slate-800 mb-1">Instruções</div>
+                    <p contenteditable="true" onblur="provaData.instrucoes = this.innerText.trim()" class="text-xs text-slate-700 whitespace-pre-line outline-none focus:bg-yellow-50 focus:p-1 rounded">${provaData.instrucoes}</p>`;
+                container.appendChild(instDiv);
+            }
+
             provaData.questoes.forEach((q, qIndex) => {
                 const qDiv = document.createElement('div');
                 qDiv.className = 'border border-slate-200 rounded-lg p-4 bg-slate-50 hover:bg-white transition shadow-sm';
@@ -444,6 +474,11 @@
                     tabelaHtml = `<table class="w-full border-collapse border border-slate-300 text-xs my-2">${rows}</table>`;
                 }
 
+                let imagensHtml = (q.imagens || []).map(caminho => {
+                    const nome = encodeURIComponent(caminho.split('/').pop());
+                    return `<img src="/media/${nome}" alt="Imagem da questão ${q.numero}" class="max-w-full rounded border border-slate-300 my-2 mx-auto">`;
+                }).join('');
+
                 let altsHtml = q.alternativas.map((alt, aIndex) => 
                     `<li class="text-xs text-slate-700 flex items-start gap-1">
                         <strong class="text-blue-900 font-bold">${alt.letra})</strong> 
@@ -455,6 +490,7 @@
                     <div class="font-bold text-sm text-slate-800 mb-1">Questão ${q.numero}</div>
                     <p contenteditable="true" onblur="atualizarEnunciado(${qIndex}, this.innerText)" class="text-xs text-slate-700 mb-2 whitespace-pre-line outline-none focus:bg-yellow-50 focus:p-1 rounded">${q.enunciado}</p>
                     ${tabelaHtml}
+                    ${imagensHtml}
                     <ul class="space-y-1 pl-2 border-l-2 border-blue-500 mt-2">${altsHtml}</ul>
                 `;
                 container.appendChild(qDiv);
@@ -489,12 +525,12 @@
                 ...provaData,
                 tipo_avaliacao: tipoAvaliacao,
                 tipo_cabecalho: tipoAvaliacao,
-                disciplina: document.getElementById('inpDisciplina').value.trim() || provaData.disciplina,
-                turma: document.getElementById('inpTurma').value.trim() || provaData.turma,
-                bimestre: document.getElementById('inpBimestre').value.trim() || provaData.bimestre,
-                chamada: document.getElementById('inpChamada').value.trim() || provaData.chamada,
-                professor: document.getElementById('inpProfessor').value.trim() || provaData.professor,
-                data_prova: document.getElementById('inpData').value.trim() || '____/____/2026',
+                disciplina: document.getElementById('inpDisciplina').value.trim(),
+                turma: document.getElementById('inpTurma').value.trim(),
+                bimestre: document.getElementById('inpBimestre').value.trim(),
+                chamada: document.getElementById('inpChamada').value.trim(),
+                professor: document.getElementById('inpProfessor').value.trim(),
+                data_prova: document.getElementById('inpData').value.trim() || '____/____/____',
                 is_adaptada: isAdaptada,
                 exibir_cabecalho: exibirCabecalho,
                 exibir_caixa_nota: exibirCaixaNota,
@@ -518,6 +554,7 @@
                 }
 
                 const result = await response.json();
+                alert('Arquivo .docx gerado com sucesso. O download vai começar.');
                 window.location.href = result.download_url;
 
             } catch (error) {
