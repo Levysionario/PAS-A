@@ -14,6 +14,11 @@ app.include_router(api_router, prefix="/api/v1")
 
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
+# Imagens extraídas das avaliações, para o editor/comparador exibi-las
+# ancoradas à questão correspondente.
+os.makedirs("storage/media", exist_ok=True)
+app.mount("/media", StaticFiles(directory="storage/media"), name="media")
+
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon():
     base_dir = os.path.dirname(os.path.abspath(__file__))

@@ -15,18 +15,29 @@ class QuestaoSchema(BaseModel):
     numero: int
     enunciado: str
     tabela: Optional[TabelaQuestaoSchema] = None
+    # Caminhos (relativos ao servidor) das imagens ancoradas a esta questão.
+    # Sem este campo as imagens eram descartadas silenciosamente na extração.
+    imagens: List[str] = Field(default_factory=list)
     alternativas: List[AlternativaSchema] = Field(default_factory=list)
 
 
 class ProvaSchema(BaseModel):
     titulo: str = "Avaliação do Colégio Santo Antônio"
     tipo_avaliacao: str = "mensal"
-    disciplina: str = "DISCIPLINA"
-    professor: str = "PROFESSOR"
-    turma: str = "1º Ano"
-    bimestre: str = "4º Bimestre"
-    chamada: str = "1ª Chamada"
-    data_prova: str = "____/____/2026"
+    # Metadados ausentes ficam vazios para o operador preencher no painel.
+    # Nunca usar placeholders como "DISCIPLINA"/"PROFESSOR" nem padrões
+    # assumidos (bimestre/chamada) que pareçam dados reais no documento final.
+    disciplina: str = ""
+    professor: str = ""
+    turma: str = ""
+    bimestre: str = ""
+    chamada: str = ""
+    data_prova: str = "____/____/____"
+    # Bloco de instruções do cabeçalho original, separado das questões.
+    instrucoes: str = ""
+    # Avisos de extração para exibir no comparador (ex.: imagem não ancorada,
+    # metadado não encontrado). Nada deve ser descartado em silêncio.
+    avisos: List[str] = Field(default_factory=list)
     is_adaptada: bool = False
     exibir_cabecalho: bool = True
     exibir_caixa_nota: Optional[bool] = None
